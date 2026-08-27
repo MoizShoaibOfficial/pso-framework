@@ -1,6 +1,10 @@
 import "./sidebar_item";
 import "./workspace_dock";
 
+// The query parameter that carries the shell. Named `sidebar` because that is what the desk
+// already read here before anything wrote it.
+const SHELL_PARAM = "sidebar";
+
 // Route prefixes that name an entity of another kind rather than being one themselves:
 // `/desk/query-report/Balance Sheet` is about the Report, not about "query-report". Both the
 // entity and its link type are read from the prefix, which is why they live in one table.
@@ -301,12 +305,12 @@ frappe.ui.Sidebar = class Sidebar {
 	setup_events() {
 		const me = this;
 		frappe.router.on("change", function () {
-			if (frappe.route_options && frappe.route_options.sidebar) {
-				frappe.app.sidebar.select_module(frappe.route_options.sidebar);
-				frappe.route_options = null;
-			} else {
-				frappe.app.sidebar.set_workspace_sidebar();
-			}
+			// One path, because the URL's shell is an input to resolution now rather than a
+			// short-circuit around it (`shell_from_url`). The branch this replaces called
+			// `select_module` and then cleared `frappe.route_options` wholesale, throwing away
+			// every other parameter in the URL -- so a link carrying both a shell and list
+			// filters arrived with the filters silently gone.
+			frappe.app.sidebar.set_workspace_sidebar();
 			// The sidebar's setup() rebuilds the header, but it's skipped when the sidebar didn't
 			// change (e.g. navigating within the same workspace). Refresh the header here so it
 			// always reflects the module resolved above.
@@ -937,7 +941,14 @@ frappe.ui.Sidebar = class Sidebar {
 				// before selecting.
 				const name = route[route.length - 1];
 				const module = this.module_for_workspace(name);
-				if (module) this.select_module(module);
+				if (module) {
+					this.select_module(module);
+					// Pinned here too, or opening a workspace drops the param: `push_state`
+					// rebuilds the query string from `frappe.route_options`, and the shell is
+					// deliberately not in there (`shell_from_url` removes it so it can never be
+					// read as a list filter).
+					this.pin_shell_in_url(module);
+				}
 			} else {
 				// Resolution never looks at which app the route belongs to. A sidebar may link
 				// something from another app on purpose: System Settings belongs to `frappe` but
@@ -954,6 +965,9 @@ frappe.ui.Sidebar = class Sidebar {
 					if (target && target !== this.current_module) {
 						frappe.app.sidebar.setup(target);
 					}
+					// The second pass is where a cold entry's shell becomes final, so this is the
+					// first point at which it is worth writing down.
+					this.pin_shell_in_url(target || this.current_module);
 				} else {
 					// One ladder, whether the user navigated here or arrived cold. The only
 					// difference is what counts as the shell you are in: the sidebar on screen
@@ -963,10 +977,19 @@ frappe.ui.Sidebar = class Sidebar {
 					// to the first sidebar linking the entity and skipped the step that prefers
 					// the entity's own module, so deep-linking to a document and navigating to it
 					// could land in different shells.
-					const sticky = this.current_module || localStorage.getItem("selected_module");
+					// The shell can be stated three ways, strongest first: the URL names it, it
+					// is the one on screen, or it is the last one picked. The first two are
+					// pinned -- somebody chose this shell for this navigation -- so they hold
+					// across a link into another module. The third is only a memory of an older
+					// choice and still has to prove it can show the entity.
+					const from_url = this.shell_from_url();
+					const on_screen = this.current_module;
+					const sticky =
+						from_url || on_screen || localStorage.getItem("selected_module");
 					const { sidebar: target, provisional } = this.resolve_sidebar_for(
 						route,
-						sticky
+						sticky,
+						!!(from_url || on_screen)
 					);
 
 					// Remember a guess made without the meta, so the branch above re-resolves it
@@ -978,6 +1001,11 @@ frappe.ui.Sidebar = class Sidebar {
 						if (this.current_module) this.select_module(target);
 						else frappe.app.sidebar.setup(target);
 					}
+
+					// Written back so the shell survives a reload and travels in a shared link.
+					// Skipped while provisional: the answer is still a guess and the second pass
+					// is about to correct it.
+					if (!provisional) this.pin_shell_in_url(target || this.current_module);
 				}
 			}
 		} catch (e) {
@@ -985,6 +1013,44 @@ frappe.ui.Sidebar = class Sidebar {
 		}
 
 		this.set_active_workspace_item();
+	}
+
+	// The shell the URL names, or null. Read straight off `location.search` rather than from
+	// `frappe.route_options`, which the router merges without ever clearing, so a shell from an
+	// earlier navigation could still be sitting in it.
+	//
+	// It is also deleted from `route_options` here, because everything else that reads that
+	// object treats an unrecognised key as a list filter -- so a shell left in it would be
+	// applied as `sidebar = <shell>` against whatever doctype was opened.
+	shell_from_url() {
+		let named = null;
+		try {
+			named = new URLSearchParams(window.location.search).get(SHELL_PARAM);
+		} catch (e) {
+			return null;
+		}
+		if (frappe.route_options) delete frappe.route_options[SHELL_PARAM];
+
+		const all = frappe.boot.module_sidebars || {};
+		// A shell missing from the payload was renamed, uninstalled, or belongs to somebody with
+		// different permissions. Falling through to resolution beats rendering nothing.
+		return named && all[named] ? named : null;
+	}
+
+	// Put the resolved shell in the URL, so a reload or a shared link reproduces it.
+	//
+	// `replaceState`, not `pushState`: the shell is a property of where you already are, and a
+	// history entry would make Back undo the shell rather than the navigation.
+	pin_shell_in_url(shell) {
+		if (!shell) return;
+		try {
+			const url = new URL(window.location.href);
+			if (url.searchParams.get(SHELL_PARAM) === shell) return;
+			url.searchParams.set(SHELL_PARAM, shell);
+			history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+		} catch (e) {
+			// A URL the browser will not parse is not worth failing navigation over.
+		}
 	}
 
 	// Switch to a workspace's sidebar and remember it so the choice survives navigation and
@@ -1317,7 +1383,7 @@ frappe.ui.Sidebar = class Sidebar {
 	//
 	// Everything below step 1 is the same for all three, which is the point: where a document
 	// opens must not depend on how you got there.
-	resolve_sidebar_for(route, sticky) {
+	resolve_sidebar_for(route, sticky, pinned = false) {
 		const all = frappe.boot.module_sidebars || {};
 		const exists = (name) => (name && all[name] ? name : null);
 
@@ -1327,8 +1393,14 @@ frappe.ui.Sidebar = class Sidebar {
 		// tests against it: whether the sidebar links the entity is the same question either way.
 		const candidates = this.get_modules_linking(entity);
 
-		// 1. The last selected sidebar, when it can show the entity.
-		if (persisted && candidates.includes(persisted)) {
+		// 1. The shell you are in, or the last one selected when it can show the entity.
+		//
+		// `pinned` says the shell is a stated fact rather than a leftover: the URL names it, or
+		// it is on screen and you got here by following a link out of it. A stated shell holds
+		// whatever the route is, which is what stops a link into another module moving the shell
+		// underneath you. An unpinned sticky is only a memory, so it still has to prove it can
+		// show the entity.
+		if (persisted && (pinned || candidates.includes(persisted))) {
 			return {
 				sidebar: persisted,
 				reason: `last selected sidebar "${persisted}" — route entity "${entity}" is linked in it, so the selection is kept over the entity's owner and its module`,
