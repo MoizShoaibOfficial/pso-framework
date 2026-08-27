@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 	from PIL.ImageFile import ImageFile
 	from requests.models import Response
 
+	from frappe.core.doctype.docfield.docfield import DocField
 	from frappe.model.document import Document
 
 	from .file import File
@@ -341,60 +342,75 @@ def attach_files_to_document(doc: "Document", event) -> None:
 	"""
 
 	attach_fields = doc.meta.get("fields", {"fieldtype": ["in", ["Attach", "Attach Image"]]})
-
 	for df in attach_fields:
-		# this method runs in on_update hook of all documents
-		# we dont want the update to fail if file cannot be attached for some reason
-		value = doc.get(df.fieldname)
-		if not (value or "").startswith(("/files", "/private/files")):
+		_attach_field_value(doc, df, doc.get(df.fieldname))
+	table_fields = doc.meta.get("fields", {"fieldtype": "Table"})
+	for table_df in table_fields:
+		child_rows = doc.get(table_df.fieldname) or []
+		if not child_rows:
 			continue
 
-		if frappe.db.exists(
+		child_meta = frappe.get_meta(table_df.options)
+		child_attach_fields = child_meta.get("fields", {"fieldtype": ["in", ["Attach", "Attach Image"]]})
+		if not child_attach_fields:
+			continue
+
+		for child_row in child_rows:
+			for child_df in child_attach_fields:
+				_attach_field_value(doc, child_df, child_row.get(child_df.fieldname))
+
+
+def _attach_field_value(doc: "Document", df: "DocField", value) -> None:
+	# we dont want the update to fail if file cannot be attached for some reason
+	if not (value or "").startswith(("/files", "/private/files")):
+		return
+
+	if frappe.db.exists(
+		"File",
+		{
+			"file_url": value,
+			"attached_to_name": doc.name,
+			"attached_to_doctype": doc.doctype,
+			"attached_to_field": df.fieldname,
+		},
+	):
+		return
+
+	unattached_file = frappe.db.exists(
+		"File",
+		{
+			"file_url": value,
+			"attached_to_name": None,
+			"attached_to_doctype": None,
+			"attached_to_field": None,
+		},
+	)
+
+	if unattached_file:
+		frappe.db.set_value(
 			"File",
-			{
-				"file_url": value,
+			unattached_file,
+			field={
 				"attached_to_name": doc.name,
 				"attached_to_doctype": doc.doctype,
 				"attached_to_field": df.fieldname,
-			},
-		):
-			continue
-
-		unattached_file = frappe.db.exists(
-			"File",
-			{
-				"file_url": value,
-				"attached_to_name": None,
-				"attached_to_doctype": None,
-				"attached_to_field": None,
+				"is_private": cint(value.startswith("/private")),
 			},
 		)
+		return
 
-		if unattached_file:
-			frappe.db.set_value(
-				"File",
-				unattached_file,
-				field={
-					"attached_to_name": doc.name,
-					"attached_to_doctype": doc.doctype,
-					"attached_to_field": df.fieldname,
-					"is_private": cint(value.startswith("/private")),
-				},
-			)
-			continue
-
-		file: File = frappe.get_doc(
-			doctype="File",
-			file_url=value,
-			attached_to_name=doc.name,
-			attached_to_doctype=doc.doctype,
-			attached_to_field=df.fieldname,
-			folder="Home/Attachments",
-		)
-		try:
-			file.insert(ignore_permissions=True)
-		except Exception:
-			doc.log_error("Error Attaching File")
+	file: File = frappe.get_doc(
+		doctype="File",
+		file_url=value,
+		attached_to_name=doc.name,
+		attached_to_doctype=doc.doctype,
+		attached_to_field=df.fieldname,
+		folder="Home/Attachments",
+	)
+	try:
+		file.insert(ignore_permissions=True)
+	except Exception:
+		doc.log_error("Error Attaching File")
 
 
 def relink_files(doc, fieldname, temp_doc_name):
