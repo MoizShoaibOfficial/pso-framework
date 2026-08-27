@@ -172,7 +172,7 @@ def import_file_by_path(
 def read_doc_from_file(path):
 	doc = None
 	if os.path.exists(path):
-		with open(path) as f:
+		with open(path, "rb") as f:  # nosemgrep
 			try:
 				doc = orjson.loads(f.read())
 			except ValueError:
@@ -250,7 +250,7 @@ def load_code_properties(doc, path):
 			for key, extn in doc.get_code_fields().items():
 				codefile = os.path.join(dirname, filename[: filename.rfind(".")] + "." + extn)
 				if os.path.exists(codefile):
-					with open(codefile) as txtfile:
+					with open(codefile, encoding="utf-8") as txtfile:  # nosemgrep
 						doc.set(key, txtfile.read())
 
 

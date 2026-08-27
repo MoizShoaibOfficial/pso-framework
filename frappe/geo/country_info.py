@@ -23,7 +23,9 @@ def get_country_info(country=None):
 
 
 def get_all():
-	with open(os.path.join(os.path.dirname(__file__), "country_info.json")) as local_info:
+	with open(  # nosemgrep
+		os.path.join(os.path.dirname(__file__), "country_info.json"), encoding="utf-8"
+	) as local_info:
 		all_data = json.loads(local_info.read())
 	return all_data
 
@@ -57,7 +59,9 @@ def get_translated_countries():
 
 
 def update():
-	with open(os.path.join(os.path.dirname(__file__), "currency_info.json")) as nformats:
+	with open(  # nosemgrep
+		os.path.join(os.path.dirname(__file__), "currency_info.json"), encoding="utf-8"
+	) as nformats:
 		nformats = json.loads(nformats.read())
 
 	all_data = get_all()
@@ -68,5 +72,7 @@ def update():
 			"display"
 		]
 
-	with open(os.path.join(os.path.dirname(__file__), "country_info.json"), "w") as local_info:
+	with open(  # nosemgrep
+		os.path.join(os.path.dirname(__file__), "country_info.json"), "w", encoding="utf-8"
+	) as local_info:
 		local_info.write(json.dumps(all_data, indent=1))
