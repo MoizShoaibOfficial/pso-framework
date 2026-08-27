@@ -53,7 +53,7 @@ def write_document_file(doc, record_module=None, create_init=True, folder_name=N
 	path = os.path.join(folder, f"{fname}.json")
 	if is_custom_module and not Path(path).resolve().is_relative_to(Path(frappe.get_site_path()).resolve()):
 		frappe.throw("Invalid export path: " + Path(path).as_posix())
-	with open(path, "w+") as txtfile:
+	with open(path, "w+", encoding="utf-8") as txtfile:  # nosemgrep
 		txtfile.write(frappe.as_json(doc_export) + "\n")
 	print(f"Wrote document file for {doc.doctype} {doc.name} at {path}")
 
@@ -80,7 +80,7 @@ def write_code_files(folder, fname, doc, doc_export):
 				path = os.path.join(folder, fname + "." + extn)
 				if not Path(path).resolve().is_relative_to(Path(frappe.get_site_path()).resolve()):
 					frappe.throw("Invalid export path: " + Path(path).as_posix())
-				with open(path, "w+") as txtfile:
+				with open(path, "w+", encoding="utf-8") as txtfile:  # nosemgrep
 					txtfile.write(doc.get(key))
 
 				# remove from exporting

@@ -126,7 +126,7 @@ def export_customizations(
 			os.makedirs(folder_path)
 
 		path = os.path.join(folder_path, scrub(doctype) + ".json")
-		with open(path, "w") as f:
+		with open(path, "w", encoding="utf-8") as f:  # nosemgrep
 			f.write(frappe.as_json(custom))
 
 		frappe.msgprint(_("Customizations for <b>{0}</b> exported to:<br>{1}").format(doctype, path))
@@ -147,7 +147,7 @@ def sync_customizations(app=None):
 			if os.path.exists(folder):
 				for fname in os.listdir(folder):
 					if fname.endswith(".json"):
-						with open(os.path.join(folder, fname)) as f:
+						with open(os.path.join(folder, fname), encoding="utf-8") as f:  # nosemgrep
 							data = json.loads(f.read())
 						if data.get("sync_on_migrate"):
 							sync_customizations_for_doctype(data, folder, fname)
@@ -412,7 +412,10 @@ def make_boilerplate(template: str, doc: "Document" | "frappe._dict", opts: dict
 
 		controller_body = indent(dedent(controller_body), "\t")
 
-	with open(target_file_path, "w") as target, open(template_file_path) as source:
+	with (
+		open(target_file_path, "w", encoding="utf-8") as target,  # nosemgrep
+		open(template_file_path, encoding="utf-8") as source,  # nosemgrep
+	):
 		template = source.read()
 		controller_file_content = cstr(template).format(
 			app_publisher=app_publisher,

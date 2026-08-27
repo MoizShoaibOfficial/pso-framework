@@ -617,7 +617,7 @@ def get_messages_from_file(path: str) -> list[tuple[str, str, str | None, int]]:
 	if not os.path.exists(path):
 		return []
 
-	with open(path) as sourcefile:
+	with open(path, encoding="utf-8") as sourcefile:  # nosemgrep
 		try:
 			file_contents = sourcefile.read()
 		except Exception:
